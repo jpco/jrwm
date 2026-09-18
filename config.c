@@ -135,6 +135,6 @@ struct Binddef binds[] = {
 struct xkb_rule_names kb_rules = {
 	.rules = NULL,
 	.model = "pc105",
-	.layout = "us",
+	.layout = "us,ru",
 	.options = "grp:alt_shift_toggle",
 };
