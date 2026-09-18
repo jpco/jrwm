@@ -131,3 +131,10 @@ struct Binddef binds[] = {
 #undef super
 #undef shift
 #undef none
+
+struct xkb_rule_names kb_rules = {
+	.rules = NULL,
+	.model = "pc105",
+	.layout = "us",
+	.options = "grp:alt_shift_toggle",
+};

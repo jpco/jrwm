@@ -19,20 +19,27 @@
 //
 // Copyright 2026 Isaac Freund, 2026 Jack Conger.  All rights reserved.
 
+#define _GNU_SOURCE
+
 #include <string.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/wait.h>
+#include <sys/mman.h>
 
 #include "jrwm.h"
 
 struct WindowManager wm;
 
+struct xkb_context *xkb_context;
 struct river_window_manager_v1 *window_manager_v1;
 struct river_xkb_bindings_v1 *xkb_bindings_v1;
 struct river_layer_shell_v1 *layer_shell_v1;
+struct river_xkb_config_v1 *xkb_config_v1;
+struct river_xkb_keymap_v1 *xkb_keymap_v1;
 
 
 // Utility functions for this file
@@ -343,6 +350,53 @@ struct river_layer_shell_seat_v1_listener ls_seat_listener = {
 	.focus_none = ls_seat_handle_focus_none,
 };
 
+static void kb_create_keymap(struct river_xkb_keymap_v1 **keymap_ptr, struct xkb_rule_names rules)
+{
+	char *keymap_str = NULL;
+	int keymap_fd = -1;
+	void *data = NULL;
+	struct xkb_keymap *keymap = xkb_keymap_new_from_names2(xkb_context, &rules, XKB_KEYMAP_FORMAT_TEXT_V2, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	if (keymap == NULL) {
+		goto defer;
+	}
+
+	keymap_str = xkb_keymap_get_as_string2(keymap, XKB_KEYMAP_FORMAT_TEXT_V2, XKB_KEYMAP_SERIALIZE_NO_FLAGS);
+	xkb_keymap_unref(keymap);
+	int keymap_str_len = strlen(keymap_str) + 1;
+	keymap_fd = memfd_create("drwm-keymap", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+	if (keymap_fd == -1) goto defer;
+	if (ftruncate(keymap_fd, keymap_str_len) < 0) goto defer;
+
+	data = mmap(NULL, keymap_str_len, PROT_READ | PROT_WRITE, MAP_SHARED, keymap_fd, 0);
+	if (data == MAP_FAILED) goto defer;
+
+	memcpy(data, keymap_str, keymap_str_len);
+	free(keymap_str);
+	keymap_str = NULL;
+	if (munmap(data, keymap_str_len) < 0) goto defer;
+	if (fcntl(keymap_fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL) < 0) goto defer;
+
+	*keymap_ptr = river_xkb_config_v1_create_keymap(xkb_config_v1, keymap_fd, XKB_KEYMAP_FORMAT_TEXT_V2);
+
+defer:
+	if (keymap_fd != -1) close(keymap_fd);
+	if (keymap_str != NULL) free(keymap_str);
+	return;
+}
+
+static void xkb_config_handle_finished(void *data, struct river_xkb_config_v1 *config) {}
+
+static void xkb_config_handle_xkb_keyboard(void *data, struct river_xkb_config_v1 *config, struct river_xkb_keyboard_v1 *keyboard)
+{
+	if (xkb_keymap_v1) {
+		river_xkb_keyboard_v1_set_keymap(keyboard, xkb_keymap_v1);
+	}
+}
+
+struct river_xkb_config_v1_listener xkb_config_listener = {
+	.finished = xkb_config_handle_finished,
+	.xkb_keyboard = xkb_config_handle_xkb_keyboard,
+};
 
 // WM event handlers and core type creation routines.
 
@@ -497,6 +551,8 @@ static void handle_global(void *data, struct wl_registry *registry, uint32_t nam
 		xkb_bindings_v1 = wl_registry_bind(registry, name, &river_xkb_bindings_v1_interface, 1);
 	} else if (strcmp(interface, river_layer_shell_v1_interface.name) == 0) {
 		layer_shell_v1 = wl_registry_bind(registry, name, &river_layer_shell_v1_interface, 1);
+	} else if (strcmp(interface, river_xkb_config_v1_interface.name) == 0) {
+		xkb_config_v1 = wl_registry_bind(registry, name, &river_xkb_config_v1_interface, 1);
 	}
 }
 
@@ -521,13 +577,18 @@ int main(void) {
 		return 1;
 	}
 
-	if (window_manager_v1 == NULL || xkb_bindings_v1 == NULL || layer_shell_v1 == NULL) {
+	if (window_manager_v1 == NULL || xkb_bindings_v1 == NULL || layer_shell_v1 == NULL || xkb_config_v1 == NULL) {
 		fprintf(stderr, "required protocol not supported by the server\n");
 		return 1;
 	}
 
+	xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+
 	wm_init();
 	river_window_manager_v1_add_listener(window_manager_v1, &wm_listener, NULL);
+
+	kb_create_keymap(&xkb_keymap_v1, kb_rules);
+	river_xkb_config_v1_add_listener(xkb_config_v1, &xkb_config_listener, NULL);
 
 	while (true) {
 		if (wl_display_dispatch(display) < 0) {
