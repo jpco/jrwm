@@ -57,6 +57,10 @@ static void activate_space(struct Seat *seat, struct Space *space) {
 
 	if (space->output->active != space) {
 		struct Space *tmp = space->output->active;
+		if (tmp->workspace)
+			river_workspace_v1_set_state(tmp->workspace, RIVER_WORKSPACE_V1_STATE_DEFAULT);
+		if (space->workspace)
+			river_workspace_v1_set_state(space->workspace, RIVER_WORKSPACE_V1_STATE_ACTIVE);
 		space->output->active = space;
 		collect_space(tmp);
 	}

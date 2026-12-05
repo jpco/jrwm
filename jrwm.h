@@ -18,11 +18,12 @@
 #define JRWM_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <river-layer-shell-v1.h>
 #include <river-window-management-v1.h>
 #include <river-xkb-bindings-v1.h>
-
+#include <river-workspace-v1.h>
 
 // Utility macros
 
@@ -36,15 +37,21 @@ struct Rect {
 	int32_t x, y, width, height;
 };
 
+typedef uint8_t space_id;
+#define SPACE_ID_STRSIZ 3 // chars needed for string representation
+
 // A Space represents a collection of Windows on an Output with a layout.
 // Space is the "clearing-house" type for the WM; there MUST be at least one
 // Space for everything else to point at, and there SHOULD be at least one Space
 // per Output.
 struct Space {
-	struct wl_list link;    // WindowManager.spaces
-	struct Output *output;  // May be null
-	struct Window *focused; // May be null
+	struct wl_list link;                  // WindowManager.spaces
+	struct Output *output;                // May be null
+	struct Window *focused;               // May be null
+	struct river_workspace_v1 *workspace; // May be null
 
+	space_id id;
+	char *name;
 	bool is_static;         // Static spaces are never removed
 	float tiled_splitratio;
 	int tiled_max_depth;
@@ -58,6 +65,7 @@ struct Output {
 	struct wl_list link;    // WindowManager.outputs
 	struct river_output_v1 *obj;
 	struct river_layer_shell_output_v1 *ls;
+	struct river_workspace_group_v1 *group;
 
 	struct Rect real, windowed;
 
@@ -146,7 +154,9 @@ extern bool busy_space(struct Space *);
 extern bool any_space(struct Space *);
 extern struct Output *active_on_output(struct Space *);
 extern struct Space *create_space(void);
+extern char *space_name(struct Space *);
 extern void collect_space(struct Space *);
+extern struct river_workspace_v1 *setup_workspace(struct Space *, struct Output *);
 
 
 // layout.c

@@ -54,6 +54,16 @@ static void unfullscreen_window(struct Window *window) {
 extern void place_output(struct Output *output) {
 	struct Space *space;
 
+	// Set this output as the output for all spaces that don't have one yet.
+	// This is required for the river-workspace-v1 implementation.
+	wl_list_for_each(space, &wm.spaces, link) {
+		if (space->output == NULL) {
+			space->output = output;
+			if (!space->workspace)
+				space->workspace = setup_workspace(space, output);
+		}
+	}
+
 	// If we have a focused, inactive Space, use that
 	struct Seat *seat;
 	wl_list_for_each(seat, &wm.seats, link) {
@@ -98,6 +108,15 @@ extern void replace_output(struct Output *output) {
 		if (space->output != output)
 			continue;
 		space->output = replacement;
+
+		if (space->workspace) {
+			if (replacement && replacement->group) {
+				river_workspace_v1_assign(space->workspace, replacement->group);
+			} else {
+				river_workspace_v1_destroy(space->workspace);
+				space->workspace = NULL;
+			}
+		}
 
 		// Make the Space active on the new Output if it is focused
 		if (space == output->active)
@@ -325,9 +344,14 @@ extern void manage_seat_focus(struct Seat *seat) {
 
 // Perform the main, per-Space, manage sequence logic
 extern void manage_space(struct Space *space) {
-	struct Output *output = active_on_output(space);
+	struct Output *output = space->output;
 	if (output == NULL)
 		return;
+	if (idle_space(space))
+		river_workspace_v1_set_state(space->workspace, RIVER_WORKSPACE_V1_STATE_HIDDEN);
+	if (!active_on_output(space))
+		return;
+	river_workspace_v1_set_state(space->workspace, RIVER_WORKSPACE_V1_STATE_ACTIVE);
 
 	if (space->layout != NULL)
 		space->layout(space, output->windowed);

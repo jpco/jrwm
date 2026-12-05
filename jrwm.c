@@ -19,6 +19,7 @@
 //
 // Copyright 2026 Isaac Freund, 2026 Jack Conger.  All rights reserved.
 
+#include <inttypes.h>
 #include <string.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -33,6 +34,7 @@ struct WindowManager wm;
 struct river_window_manager_v1 *window_manager_v1;
 struct river_xkb_bindings_v1 *xkb_bindings_v1;
 struct river_layer_shell_v1 *layer_shell_v1;
+struct river_workspace_manager_v1 *workspace_manager_v1;
 
 
 // Utility functions for this file
@@ -84,10 +86,39 @@ extern struct Output *active_on_output(struct Space *space) {
 }
 
 extern struct Space *create_space(void) {
+	static space_id id;
+
 	struct Space *space = calloc(1, sizeof(struct Space));
+	space->id = ++id;
 	space->layout = default_layout;
 	space->tiled_splitratio = tiled_splitratio;
+	space->name = space_name(space);
 	return space;
+}
+
+extern char *space_name(struct Space *space) {
+	char space_name[SPACE_ID_STRSIZ+1];
+	snprintf(space_name, sizeof(space_name), "%"PRIu8, space->id);
+	return strdup(space_name);
+}
+
+extern struct river_workspace_v1 *setup_workspace(struct Space *space, struct Output *output) {
+	struct river_workspace_v1 *workspace;
+	workspace = river_workspace_group_v1_create_workspace(
+		output->group,
+		NULL,
+		space->name,
+		RIVER_WORKSPACE_V1_CAPABILITIES_ACTIVATE);
+
+	// Enforce an order among workspaces through 2D-coordinates.
+	uint32_t coordinate[2] = {space->id, 0}; // (X, Y)
+	struct wl_array coordinates = {
+		.size = sizeof(coordinate),
+		.data = coordinate,
+	};
+	river_workspace_v1_set_coordinates(workspace, &coordinates);
+
+	return workspace;
 }
 
 // Remove a space, if it is idle, not static, and unfocused (or focus can be
@@ -108,7 +139,9 @@ extern void collect_space(struct Space *space) {
 		if (seat->focused == space)
 			seat->focused = replacement;
 
+	river_workspace_v1_destroy(space->workspace);
 	wl_list_remove(&space->link);
+	free(space->name);
 	free(space);
 }
 
@@ -117,6 +150,9 @@ extern void collect_space(struct Space *space) {
 
 static void output_handle_removed(void *data, struct river_output_v1 *obj) {
 	struct Output *output = data;
+
+	river_workspace_group_v1_output_remove(output->group, output->obj);
+	river_workspace_group_v1_destroy(output->group);
 
 	replace_output(output);
 	river_layer_shell_output_v1_destroy(output->ls);
@@ -351,6 +387,9 @@ static void wm_handle_output(void *data, struct river_window_manager_v1 *obj, st
 	output->obj = river_output;
 	output->ls = river_layer_shell_v1_get_output(layer_shell_v1, output->obj);
 
+	output->group = river_workspace_manager_v1_create_workspace_group(workspace_manager_v1, 0);
+	river_workspace_group_v1_output_add(output->group, output->obj);
+
 	place_output(output);
 	river_output_v1_add_listener(output->obj, &river_output_listener, output);
 	river_layer_shell_output_v1_add_listener(output->ls, &ls_output_listener, output);
@@ -478,12 +517,14 @@ static void wm_init(void) {
 	wl_list_init(&wm.spaces);
 
 	// Pre-allocate static spaces
+	struct wl_list *spaces = &wm.spaces;
 	int i, sp = (static_spaces < 1 ? 1 : static_spaces);
 	for (i = 0; i < sp; i++) {
 		struct Space *space = create_space();
 		space->is_static = (i < static_spaces);
 		space->tiled_max_depth = tiled_main_size;
-		wl_list_insert(&wm.spaces, &space->link);
+		wl_list_insert(spaces, &space->link);
+		spaces = &space->link;
 	}
 }
 
@@ -497,6 +538,8 @@ static void handle_global(void *data, struct wl_registry *registry, uint32_t nam
 		xkb_bindings_v1 = wl_registry_bind(registry, name, &river_xkb_bindings_v1_interface, 1);
 	} else if (strcmp(interface, river_layer_shell_v1_interface.name) == 0) {
 		layer_shell_v1 = wl_registry_bind(registry, name, &river_layer_shell_v1_interface, 1);
+	} else if (strcmp(interface, river_workspace_manager_v1_interface.name) == 0) {
+		workspace_manager_v1 = wl_registry_bind(registry, name, &river_workspace_manager_v1_interface, 1);
 	}
 }
 
