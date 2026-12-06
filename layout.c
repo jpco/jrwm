@@ -117,9 +117,9 @@ extern void place_window(struct Window *window) {
 	}
 
 	// Fallback: just pick the first Space
-	if (window->space == NULL) {
+	if (window->space == NULL)
 		window->space = wl_container_of(wm.spaces.next, window->space, link);
-	}
+	window->space->focused = window;
 }
 
 // Place this floating Window on its Output
@@ -185,7 +185,7 @@ extern void monocle_layout(struct Space *space, struct Rect bounds) {
 		space->layout_state = space->focused;
 	}
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space != space || window->floating || !window->born)
+		if (window->space != space || window->floating)
 			continue;
 		if (window != top) {
 			// HACK: Intentionally invalidate Rect to prevent rendering
@@ -207,13 +207,13 @@ extern void tiled_layout(struct Space *space, struct Rect bounds) {
 	int count = 0, w = 0, rightwidth = bounds.width, stackheight = bounds.height;
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space == space && !window->floating && window->born)
+		if (window->space == space && !window->floating)
 			count++;
 	}
 	int max_main_depth = space->tiled_max_depth;
 	int cur_main_depth = MIN(count, max_main_depth);
 	wl_list_for_each(window, &wm.windows, link) {
-		if (window->space != space || window->floating || !window->born)
+		if (window->space != space || window->floating)
 			continue;
 		if (window->maximized) {
 			river_window_v1_inform_unmaximized(window->obj);
@@ -358,10 +358,6 @@ extern void render_space(struct Space *space) {
 
 	struct Window *window;
 	wl_list_for_each(window, &wm.windows, link) {
-		// Hide window on the first frame, see the `born` member comment.
-		if (!window->born)
-			continue;
-
 		if (window->space != space || !valid_rect(window->layout))
 			continue;
 		if (window->floating)
