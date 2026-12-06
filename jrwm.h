@@ -22,6 +22,9 @@
 #include <river-layer-shell-v1.h>
 #include <river-window-management-v1.h>
 #include <river-xkb-bindings-v1.h>
+#include <river-xkb-config-v1.h>
+
+#include <xkbcommon/xkbcommon.h>
 
 
 // Utility macros
@@ -232,5 +235,6 @@ extern bool pointer_follows_focus;
 
 extern struct Binddef binds[];
 
+extern struct xkb_rule_names kb_rules;
 
 #endif
